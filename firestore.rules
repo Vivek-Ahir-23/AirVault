@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Reads the caller's trusted role from Firestore.
+    // Because self-updates cannot modify `role` and public creates only allow
+    // `role == 'customer'`, only a trusted admin process (Firebase Console /
+    // Admin SDK) can assign `admin` or `warehouseStaff`.
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isWarehouseStaff() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'warehouseStaff';
+    }
+
+    function isValidUserCreate(userId) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'mobile', 'role', 'createdAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.fullName is string
+        && data.fullName.size() >= 2
+        && data.email is string
+        && data.email.size() >= 5
+        && (!('mobile' in data) || data.mobile is string)
+        && data.role == 'customer'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSelfUpdate() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'mobile', 'role', 'createdAt'])
+        && data.uid == resource.data.uid
+        && data.role == resource.data.role
+        && data.createdAt == resource.data.createdAt
+        && data.fullName is string
+        && data.fullName.size() >= 2
+        && data.email is string
+        && data.email.size() >= 5
+        && (!('mobile' in data) || data.mobile is string);
+    }
+
+    match /users/{userId} {
+      // Customers and staff can read only their own profile; admins can read all.
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Public registration may only create the caller's own customer profile.
+      allow create: if isOwner(userId) && isValidUserCreate(userId);
+
+      // Users can update only their own non-privileged fields (never uid/role).
+      allow update: if isOwner(userId) && isValidSelfUpdate();
+
+      // Prevent client-side deletion of user profiles.
+      allow delete: if false;
+    }
+
+    // Deny all other collections by default until explicitly designed and secured.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -17,9 +17,22 @@ class HiveService {
     try {
       return await Hive.openBox(boxName);
     } catch (e) {
-      debugPrint('Failed to open Hive box "$boxName", deleting and recreating: $e');
+      debugPrint(
+        'Failed to open Hive box "$boxName", deleting and recreating: $e',
+      );
       await Hive.deleteBoxFromDisk(boxName);
       return await Hive.openBox(boxName);
+    }
+  }
+
+  /// Clears locally cached session data on logout.
+  static Future<void> clearSessionCache() async {
+    try {
+      if (Hive.isBoxOpen('cache')) {
+        await Hive.box('cache').clear();
+      }
+    } catch (e) {
+      debugPrint('Failed to clear Hive cache: $e');
     }
   }
 }
